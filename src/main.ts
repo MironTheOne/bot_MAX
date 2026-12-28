@@ -4,6 +4,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
 import { api, ApiError, maxReply, telegramReply, type Reply } from './adapters.js';
 import { readConfig } from './config.js';
+import { fetchWebsiteLeads } from './website.js';
+import { queueLeadNotifications } from './lead-notifications.js';
 
 const config = readConfig();
 const pool = new pg.Pool({ connectionString: config.databaseUrl, connectionTimeoutMillis: 5000 });
@@ -25,11 +27,12 @@ async function enqueue(platform: string, reply: Reply | null) {
 
 let stopping = false;
 let pollingHealthy = true;
+let websiteHealthy = !config.leads;
 const server = createServer(async (request, response) => {
   try {
     if (request.url === '/health' && request.method === 'GET') {
       await pool.query('SELECT 1');
-      response.writeHead(pollingHealthy ? 200 : 503).end();
+      response.writeHead(pollingHealthy && websiteHealthy ? 200 : 503).end();
       return;
     }
     if (request.url !== '/webhook/max' || request.method !== 'POST' || !config.maxToken) {
@@ -117,7 +120,24 @@ async function sendLoop() {
   }
 }
 
-const workers = [sendLoop(), ...(config.telegramToken ? [telegramLoop()] : [])];
+async function websiteLoop() {
+  if (!config.leads) return;
+  while (!stopping) {
+    try {
+      const leads = await fetchWebsiteLeads(config.leads);
+      const result = await queueLeadNotifications(pool, leads, config.leads.chatId);
+      websiteHealthy = true;
+      if (result.initialized) console.log('Website notifications initialized; existing inquiries skipped');
+      if (result.queued) console.log(`Website notifications queued: ${result.queued}`);
+    } catch {
+      websiteHealthy = false;
+      console.error('Website lead synchronization failed; retrying in 15 seconds');
+    }
+    await delay(15_000);
+  }
+}
+
+const workers = [sendLoop(), websiteLoop(), ...(config.telegramToken ? [telegramLoop()] : [])];
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
   stopping = true;
   server.close();

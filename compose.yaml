@@ -8,6 +8,9 @@ services:
     environment:
       DATABASE_URL: postgresql://bot:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/bot
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN}
+      LEADS_ADMIN_LOGIN: ${LEADS_ADMIN_LOGIN:-}
+      LEADS_ADMIN_PASSWORD: ${LEADS_ADMIN_PASSWORD:-}
+      LEADS_CHAT_ID: ${LEADS_CHAT_ID:-}
     depends_on:
       postgres:
         condition: service_healthy
