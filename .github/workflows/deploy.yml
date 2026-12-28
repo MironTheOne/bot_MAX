@@ -1,0 +1,84 @@
+name: Check and deploy
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bot-max-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Check commands and sender identity
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { telegramReply, maxReply } from './dist/adapters.js';
+          const update = {update_id: 1, message: {text: '/start', from: {id: 42}, chat: {id: -123}}};
+          assert.deepEqual(telegramReply(update), {eventId: '1', chatId: -123, text: 'Привет, 42!'});
+          update.message.text = '/start@my_bot payload';
+          assert.equal(telegramReply(update).text, 'Привет, 42!');
+          update.message.text = '/starter';
+          assert.equal(telegramReply(update), null);
+          assert.equal(telegramReply({update_id: 2, message: {photo: []}}), null);
+          assert.throws(() => telegramReply({update_id: 'bad'}));
+          assert.equal(maxReply({update_type: 'bot_started', timestamp: 1, chat_id: 3, user: {user_id: 42}}).text, 'Привет, 42!');
+          JS
+      - run: npm audit --omit=dev --audit-level=high
+      - run: docker build -t bot-max:check .
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+      - name: Upload release
+        run: |
+          tar -czf /tmp/bot-max.tar.gz Dockerfile compose.yaml package.json package-lock.json tsconfig.json src
+          scp /tmp/bot-max.tar.gz miros@151.243.177.113:/tmp/bot-max-${{ github.sha }}.tar.gz
+      - name: Deploy isolated Compose project
+        env:
+          RELEASE: ${{ github.sha }}
+        run: |
+          ssh miros@151.243.177.113 bash -s -- "$RELEASE" <<'REMOTE'
+          set -euo pipefail
+          release="$1"
+          root="$HOME/bot_MAX"
+          mkdir -p "$root/releases/$release"
+          test -s "$root/.env"
+          tar -xzf "/tmp/bot-max-$release.tar.gz" -C "$root/releases/$release"
+          cd "$root/releases/$release"
+          previous="$(readlink -f "$root/current" || true)"
+          if sudo -n docker compose --env-file "$root/.env" -p bot-max up -d --build --wait --wait-timeout 120; then
+            ln -sfn "$PWD" "$root/current"
+            rm -f "/tmp/bot-max-$release.tar.gz"
+          else
+            if [ -n "$previous" ] && [ -f "$previous/compose.yaml" ]; then
+              cd "$previous"
+              sudo -n docker compose --env-file "$root/.env" -p bot-max up -d --build --wait --wait-timeout 120
+            fi
+            exit 1
+          fi
+          REMOTE
