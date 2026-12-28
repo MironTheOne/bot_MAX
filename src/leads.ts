@@ -66,8 +66,6 @@ export function leadMessage(lead: Lead): string {
   lines.push(
     `Регион: ${regions[lead.region] ?? singleLine(lead.region)}`,
     `Дата: ${date} (МСК)`,
-    '',
-    'https://www.chestnyilombardru.ru/admin',
   );
   return lines.join('\n');
 }
