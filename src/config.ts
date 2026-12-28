@@ -1,3 +1,5 @@
+import { websites, type WebsiteConnection } from './website.js';
+
 function required(name: string): string {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`Missing configuration: ${name}`);
@@ -12,12 +14,18 @@ export function readConfig() {
   if (webhookSecret && !/^[a-zA-Z0-9_-]{5,256}$/.test(webhookSecret)) {
     throw new Error('Invalid MAX_WEBHOOK_SECRET');
   }
-  let leads;
-  if (process.env.LEADS_ADMIN_LOGIN || process.env.LEADS_ADMIN_PASSWORD || process.env.LEADS_CHAT_ID) {
+  const leads: WebsiteConnection[] = [];
+  for (const [prefix, website] of [['LEADS', websites.lombard], ['SKUPKA', websites.skupka]] as const) {
+    if (!process.env[`${prefix}_ADMIN_LOGIN`] && !process.env[`${prefix}_ADMIN_PASSWORD`]) continue;
     if (!telegramToken) throw new Error('Lead notifications require TELEGRAM_BOT_TOKEN');
     const chatId = Number(required('LEADS_CHAT_ID'));
     if (!Number.isSafeInteger(chatId) || chatId === 0) throw new Error('Invalid LEADS_CHAT_ID');
-    leads = { login: required('LEADS_ADMIN_LOGIN'), password: required('LEADS_ADMIN_PASSWORD'), chatId };
+    leads.push({
+      ...website,
+      login: required(`${prefix}_ADMIN_LOGIN`),
+      password: required(`${prefix}_ADMIN_PASSWORD`),
+      chatId,
+    });
   }
   return { databaseUrl: required('DATABASE_URL'), telegramToken, maxToken, webhookSecret, leads };
 }
