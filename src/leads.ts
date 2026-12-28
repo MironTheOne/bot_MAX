@@ -8,6 +8,8 @@ export type Lead = {
   createdAt: string;
 };
 
+export type LeadSource = { id: string; title: string };
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
@@ -29,7 +31,7 @@ export function parseLeads(value: unknown): Lead[] {
     if (!Number.isFinite(Date.parse(createdAt))) throw new Error('Invalid lead date');
     return {
       id: row.id,
-      name: text(row.name, 80),
+      name: text(row.name, 80, true),
       phone: text(row.phone, 64, true),
       email: text(row.email, 254, true),
       region: text(row.region, 80),
@@ -50,16 +52,16 @@ const sources: Record<string, string> = {
 };
 const singleLine = (value: string) => value.replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ');
 
-export function leadMessage(lead: Lead): string {
+export function leadMessage(lead: Lead, source: LeadSource): string {
   const date = new Intl.DateTimeFormat('ru-RU', {
     timeZone: 'Europe/Moscow',
     dateStyle: 'short',
     timeStyle: 'short',
   }).format(new Date(lead.createdAt));
   const lines = [
-    `Новая заявка №${lead.id} — Честный ломбард`,
+    `Новая заявка №${lead.id} — ${source.title}`,
     `Тип: ${sources[lead.source] ?? singleLine(lead.source)}`,
-    `Имя: ${singleLine(lead.name)}`,
+    `Имя: ${singleLine(lead.name) || 'Не указано'}`,
   ];
   if (lead.phone) lines.push(`Телефон: ${singleLine(lead.phone)}`);
   if (lead.email) lines.push(`Email: ${singleLine(lead.email)}`);

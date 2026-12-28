@@ -11,6 +11,8 @@ services:
       LEADS_ADMIN_LOGIN: ${LEADS_ADMIN_LOGIN:-}
       LEADS_ADMIN_PASSWORD: ${LEADS_ADMIN_PASSWORD:-}
       LEADS_CHAT_ID: ${LEADS_CHAT_ID:-}
+      SKUPKA_ADMIN_LOGIN: ${SKUPKA_ADMIN_LOGIN:-}
+      SKUPKA_ADMIN_PASSWORD: ${SKUPKA_ADMIN_PASSWORD:-}
     depends_on:
       postgres:
         condition: service_healthy

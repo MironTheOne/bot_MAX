@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
 import { api, ApiError, maxReply, telegramReply, type Reply } from './adapters.js';
 import { readConfig } from './config.js';
-import { fetchWebsiteLeads } from './website.js';
+import { fetchWebsiteLeads, type WebsiteConnection } from './website.js';
 import { queueLeadNotifications } from './lead-notifications.js';
 
 const config = readConfig();
@@ -27,12 +27,13 @@ async function enqueue(platform: string, reply: Reply | null) {
 
 let stopping = false;
 let pollingHealthy = true;
-let websiteHealthy = !config.leads;
+const websiteHealth = new Map(config.leads.map(website => [website.id, false]));
 const server = createServer(async (request, response) => {
   try {
     if (request.url === '/health' && request.method === 'GET') {
       await pool.query('SELECT 1');
-      response.writeHead(pollingHealthy && websiteHealthy ? 200 : 503).end();
+      const websitesHealthy = [...websiteHealth.values()].every(Boolean);
+      response.writeHead(pollingHealthy && websitesHealthy ? 200 : 503).end();
       return;
     }
     if (request.url !== '/webhook/max' || request.method !== 'POST' || !config.maxToken) {
@@ -120,24 +121,27 @@ async function sendLoop() {
   }
 }
 
-async function websiteLoop() {
-  if (!config.leads) return;
+async function websiteLoop(website: WebsiteConnection) {
   while (!stopping) {
     try {
-      const leads = await fetchWebsiteLeads(config.leads);
-      const result = await queueLeadNotifications(pool, leads, config.leads.chatId);
-      websiteHealthy = true;
-      if (result.initialized) console.log('Website notifications initialized; existing inquiries skipped');
-      if (result.queued) console.log(`Website notifications queued: ${result.queued}`);
+      const leads = await fetchWebsiteLeads(website);
+      const result = await queueLeadNotifications(pool, website, leads, website.chatId);
+      websiteHealth.set(website.id, true);
+      if (result.initialized) console.log(`${website.id}: existing inquiries skipped`);
+      if (result.queued) console.log(`${website.id}: notifications queued: ${result.queued}`);
     } catch {
-      websiteHealthy = false;
-      console.error('Website lead synchronization failed; retrying in 15 seconds');
+      websiteHealth.set(website.id, false);
+      console.error(`${website.id}: lead synchronization failed; retrying in 15 seconds`);
     }
     await delay(15_000);
   }
 }
 
-const workers = [sendLoop(), websiteLoop(), ...(config.telegramToken ? [telegramLoop()] : [])];
+const workers = [
+  sendLoop(),
+  ...config.leads.map(website => websiteLoop(website)),
+  ...(config.telegramToken ? [telegramLoop()] : []),
+];
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
   stopping = true;
   server.close();

@@ -1,9 +1,8 @@
 import type { Pool } from 'pg';
-import { leadMessage, type Lead } from './leads.js';
+import { leadMessage, type Lead, type LeadSource } from './leads.js';
 
-const sourceId = 'website:chestnyilombardru';
-
-export async function queueLeadNotifications(pool: Pool, leads: Lead[], chatId: number) {
+export async function queueLeadNotifications(pool: Pool, source: LeadSource, leads: Lead[], chatId: number) {
+  const sourceId = `website:${source.id}`;
   const latestId = leads.reduce((maximum, lead) => Math.max(maximum, lead.id), 0);
   const client = await pool.connect();
   try {
@@ -26,7 +25,7 @@ export async function queueLeadNotifications(pool: Pool, leads: Lead[], chatId: 
       await client.query(
         `INSERT INTO bot_events (platform, event_id, chat_id, reply) VALUES ('telegram',$1,$2,$3)
           ON CONFLICT DO NOTHING`,
-        [`${sourceId}:${lead.id}`, chatId, leadMessage(lead)],
+        [`${sourceId}:${lead.id}`, chatId, leadMessage(lead, source)],
       );
     }
     // Advance only after all notifications have been stored in the same transaction.

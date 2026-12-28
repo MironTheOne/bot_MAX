@@ -41,22 +41,39 @@ jobs:
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { parseLeads, leadMessage } from './dist/leads.js';
+          import { websites } from './dist/website.js';
+          import { readConfig } from './dist/config.js';
           const raw = {id: 10, name: 'Тест', phone: '+70000000000', region: 'moscow', source: 'callback', created_at: '2026-12-28T10:00:00.000Z'};
           const [lead] = parseLeads({leads: [raw]});
-          const message = leadMessage(lead);
+          const message = leadMessage(lead, websites.lombard);
           assert.ok(message.includes('Новая заявка №10'));
           assert.ok(message.includes('Телефон: +70000000000'));
           assert.ok(message.includes('Москва и Московская область'));
           assert.ok(message.includes('13:00 (МСК)'));
           const [coupon] = parseLeads({leads: [{...raw, source: 'coupon', phone: '', email: 'test@example.invalid'}]});
-          assert.ok(leadMessage(coupon).includes('Email: test@example.invalid'));
-          assert.ok(leadMessage(coupon).includes('Купон для нового клиента'));
-          assert.ok(!leadMessage(coupon).includes('Телефон:'));
+          assert.ok(leadMessage(coupon, websites.lombard).includes('Email: test@example.invalid'));
+          assert.ok(leadMessage(coupon, websites.lombard).includes('Купон для нового клиента'));
+          assert.ok(!leadMessage(coupon, websites.lombard).includes('Телефон:'));
+          const skupkaMessage = leadMessage({...lead, name: '', source: 'question'}, websites.skupka);
+          assert.ok(skupkaMessage.includes('Честная скупка'));
+          assert.ok(skupkaMessage.includes('Тип: Вопрос'));
+          assert.ok(skupkaMessage.includes('Имя: Не указано'));
+          assert.ok(message.includes('Честный ломбард'));
+          assert.ok(!message.includes('https://'));
+          assert.ok(!skupkaMessage.includes('https://'));
+          assert.equal(parseLeads({leads: [{...raw, name: ''} ]})[0].name, '');
           assert.throws(() => parseLeads({leads: [{...raw, id: '10'}]}));
           assert.throws(() => parseLeads({leads: [{...raw, created_at: 'invalid'}]}));
           assert.throws(() => parseLeads({leads: [{...raw, name: 'x'.repeat(81)}]}));
           assert.throws(() => parseLeads({error: 'Unauthorized'}));
           assert.deepEqual(parseLeads({leads: []}), []);
+          process.env = {TELEGRAM_BOT_TOKEN: 'test', DATABASE_URL: 'postgresql://unused', LEADS_CHAT_ID: '42', SKUPKA_ADMIN_LOGIN: 'test', SKUPKA_ADMIN_PASSWORD: 'test'};
+          assert.deepEqual(readConfig().leads.map(website => website.id), [websites.skupka.id]);
+          process.env.LEADS_ADMIN_LOGIN = 'test';
+          process.env.LEADS_ADMIN_PASSWORD = 'test';
+          assert.deepEqual(readConfig().leads.map(website => website.id), [websites.lombard.id, websites.skupka.id]);
+          delete process.env.SKUPKA_ADMIN_PASSWORD;
+          assert.throws(() => readConfig(), /SKUPKA_ADMIN_PASSWORD/);
           JS
       - run: npm audit --omit=dev --audit-level=high
       - run: docker build -t bot-max:check .
